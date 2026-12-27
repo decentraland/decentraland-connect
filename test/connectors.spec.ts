@@ -1,7 +1,9 @@
 import { ChainId } from '@dcl/schemas/dist/dapps/chain-id'
 import { ProviderType } from '@dcl/schemas/dist/dapps/provider-type'
+import { UserRejectedRequestError } from '@web3-react/injected-connector'
 import * as configurationMethods from '../src/configuration'
 import { FortmaticConnector, InjectedConnector, NetworkConnector, WalletLinkConnector } from '../src/connectors'
+import { ErrorUnlockingWallet } from '../src/types'
 import { getSendableProvider } from './utils'
 
 describe('connectors', () => {
@@ -64,6 +66,25 @@ describe('connectors', () => {
         expect(on).not.toHaveBeenCalled()
       })
 
+      it('should reject as the base connector does if the user rejects the request', async () => {
+        request.mockRejectedValueOnce({ code: 4001, message: 'User denied account authorization' })
+        await expect(connector.activate()).rejects.toBeInstanceOf(UserRejectedRequestError)
+      })
+
+      it('should leave no listeners if the wallet accepts after the unlock timeout', async () => {
+        let accept: (accounts: string[]) => void = () => undefined
+        request.mockReturnValueOnce(new Promise(resolve => (accept = resolve)))
+        const activation = connector.activate()
+        jest.advanceTimersByTime(60 * 1000)
+        await expect(activation).rejects.toBeInstanceOf(ErrorUnlockingWallet)
+
+        accept([account])
+        await Promise.resolve()
+        await Promise.resolve()
+
+        expect(on).not.toHaveBeenCalled()
+      })
+
       it('should remove on deactivation the same listeners it added on activation', async () => {
         await connector.activate()
         connector.deactivate()
@@ -78,7 +99,7 @@ describe('connectors', () => {
 
       it('should get the connected account without prompting', async () => {
         await expect(connector.getAccount()).resolves.toBe(account)
-        expect(request).toHaveBeenCalledWith({ method: 'eth_accounts' })
+        expect(request.mock.calls).toEqual([[{ method: 'eth_accounts' }]])
       })
 
       it('should get no account if none is connected', async () => {
